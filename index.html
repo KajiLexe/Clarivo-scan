@@ -2477,6 +2477,17 @@ function warp(){
   deskewLocal(base);deskewLocal(base);deskewLocal(base,.04,.012,.001,.003,1.012);
   alignLines(base);
   if(!colourRich(base)){cleanEdgeBackground(base);whitenEdges(base);textureStrips(base);}
+  else{ // colourful flyers rarely carry text on the very edge, so trim a hair off every side to drop table crumbs
+    const tw=Math.round(base.width*.009),th=Math.round(base.height*.009),nw=base.width-2*tw,nh=base.height-2*th;
+    if(nw>40&&nh>40){const c2=document.createElement('canvas');c2.width=nw;c2.height=nh;c2.getContext('2d').drawImage(base,tw,th,nw,nh,0,0,nw,nh);base.width=nw;base.height=nh;base.getContext('2d').drawImage(c2,0,0);c2.width=c2.height=1;}
+    { // wood-brown crumbs in the outer margin become paper white
+      const W2=base.width,H2=base.height,bx=Math.max(4,Math.round(Math.min(W2,H2)*.022)),cx=base.getContext('2d'),im=cx.getImageData(0,0,W2,H2),dd=im.data;
+      const wood=i=>{const r=dd[i*4],g=dd[i*4+1],b=dd[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx<40||mx>190)return false;const sat=(mx-mn)/mx;if(sat<.28||sat>.85)return false;if(!(r>=g&&g>b))return false;const hue=60*(g-b)/(mx-mn);return hue>8&&hue<48;};
+      const hit=new Uint8Array(W2*H2);
+      for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){if(Math.min(x,y,W2-1-x,H2-1-y)>=bx)continue;if(wood(y*W2+x))hit[y*W2+x]=1;}
+      for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){let m=hit[y*W2+x];if(!m&&Math.min(x,y,W2-1-x,H2-1-y)<bx+2){for(let a=-2;a<=2&&!m;a++)for(let c=-2;c<=2;c++){const X=x+c,Y=y+a;if(X>=0&&Y>=0&&X<W2&&Y<H2&&hit[Y*W2+X]){m=1;break;}}}
+        if(m){const i=(y*W2+x)*4;dd[i]=248;dd[i+1]=247;dd[i+2]=245;}}
+      cx.putImageData(im,0,0);}}
   applyErases(base,erases);
   render();
   return true;
@@ -2794,7 +2805,7 @@ function u2Fit(m,S){
   let bi=0;for(let i=1;i<4;i++)if(P[i][0]+P[i][1]<P[bi][0]+P[bi][1])bi=i;
   P=P.slice(bi).concat(P.slice(0,bi));
   try{const R=u2Robust(lab,k,S,P);if(R)P=R;}catch(e){}
-  {const cx2=P.reduce((t,p)=>t+p[0],0)/4,cy2=P.reduce((t,p)=>t+p[1],0)/4,k2=1.003;P=P.map(p=>[cx2+(p[0]-cx2)*k2,cy2+(p[1]-cy2)*k2]);} // tiny outward pad so edge text is never clipped
+  {const cx2=P.reduce((t,p)=>t+p[0],0)/4,cy2=P.reduce((t,p)=>t+p[1],0)/4,k2=1.008;P=P.map(p=>[cx2+(p[0]-cx2)*k2,cy2+(p[1]-cy2)*k2]);} // tiny outward pad so edge text is never clipped
   return P.map(p=>[p[0]/S,p[1]/S]); // TL,TR,BR,BL as fractions
 }
 async function u2Quad(source){
@@ -2879,7 +2890,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1216-B '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1216-C '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch {editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
