@@ -1880,8 +1880,8 @@ function syncPageNavigation(){
  const add=document.createElement('button');add.setAttribute('aria-label','Add page');add.innerHTML=scanIcon('plus');add.onclick=()=>$('#sg').click();strip.append(add);
 }
 function filterThumbnails(){
- const thumb=fit(raw,144),ctx=thumb.getContext('2d'),input=ctx.getImageData(0,0,thumb.width,thumb.height);
- document.querySelectorAll('[data-scan-filter]').forEach(button=>{const mode=button.dataset.scanFilter,c=button.querySelector('canvas');c.width=thumb.width;c.height=thumb.height;const result=cleanDocumentPixels(input.data,thumb.width,thumb.height,mode==='light'?'original':mode);if(mode==='light')for(let i=0;i<result.pixels.length;i+=4)for(let k=0;k<3;k++)result.pixels[i+k]=255-(255-result.pixels[i+k])*.78;c.getContext('2d').putImageData(new ImageData(result.pixels,thumb.width,thumb.height),0,0);});
+ const thumb=fit(fit(raw,720),360),ctx=thumb.getContext('2d'),input=ctx.getImageData(0,0,thumb.width,thumb.height);
+ document.querySelectorAll('[data-scan-filter]').forEach(button=>{const mode=button.dataset.scanFilter,c=button.querySelector('canvas');c.width=thumb.width;c.height=thumb.height;const result=cleanDocumentPixels(input.data,thumb.width,thumb.height,mode==='light'?'original':mode);if(mode==='light')for(let i=0;i<result.pixels.length;i+=4)for(let k=0;k<3;k++)result.pixels[i+k]=255-(255-result.pixels[i+k])*.78;if(mode==='bw'){for(let i=0;i<result.pixels.length;i+=4){const g=(54*result.pixels[i]+183*result.pixels[i+1]+19*result.pixels[i+2])>>8;result.pixels[i]=result.pixels[i+1]=result.pixels[i+2]=g;}localBlackWhite(result.pixels,thumb.width,thumb.height);}c.getContext('2d').putImageData(new ImageData(result.pixels,thumb.width,thumb.height),0,0);});
 }
 function openScanDialog(id){if(currentStage===2)$('#'+id).showModal();}
 async function openExport(){
@@ -1941,6 +1941,21 @@ function shareFile(file,fallback){
     });
   } else fallback();
 }
+function localBlackWhite(px,w,h){
+  // Ink is darker than the paper around it: compare every pixel with its local average instead of one global level,
+  // so coloured flyers keep their text and large photos turn pale rather than into black blobs.
+  const sc=Math.max(1,Math.floor(Math.max(w,h)/700)),sw=Math.max(1,Math.ceil(w/sc)),sh=Math.max(1,Math.ceil(h/sc));
+  const g=new Float32Array(sw*sh),cnt=new Float32Array(sw*sh);
+  for(let y=0;y<h;y++){const row=((y/sc)|0)*sw;for(let x=0;x<w;x++){const j=row+((x/sc)|0);g[j]+=px[(y*w+x)*4];cnt[j]++;}}
+  for(let j=0;j<g.length;j++)g[j]=cnt[j]?g[j]/cnt[j]:255;
+  const I=new Float64Array((sw+1)*(sh+1));
+  for(let y=0;y<sh;y++){let r=0;for(let x=0;x<sw;x++){r+=g[y*sw+x];I[(y+1)*(sw+1)+x+1]=I[y*(sw+1)+x+1]+r;}}
+  const R=Math.max(6,Math.round(Math.min(sw,sh)/16)),mean=new Float32Array(sw*sh);
+  for(let y=0;y<sh;y++){const y0=Math.max(0,y-R),y1=Math.min(sh,y+R+1);for(let x=0;x<sw;x++){const x0=Math.max(0,x-R),x1=Math.min(sw,x+R+1);
+    mean[y*sw+x]=(I[y1*(sw+1)+x1]-I[y0*(sw+1)+x1]-I[y1*(sw+1)+x0]+I[y0*(sw+1)+x0])/((x1-x0)*(y1-y0));}}
+  for(let y=0;y<h;y++){const row=((y/sc)|0)*sw;for(let x=0;x<w;x++){const i=(y*w+x)*4,v=px[i],m=mean[row+((x/sc)|0)];
+    const o=(v<m*.86||v<55)&&v<200?0:255;px[i]=px[i+1]=px[i+2]=o;}}
+}
 function render(){
   const pageBase=aiApplied&&aiFixed?aiFixed:base;
   const w=pageBase.width,h=pageBase.height,odd=rot%2;
@@ -1962,9 +1977,10 @@ function render(){
     if(mode==='light')for(let channel=0;channel<3;channel++)result.pixels[i+channel]=255-(255-result.pixels[i+channel])*.78;
     if(mode==='gray' || mode==='bw'){
       const gray=(54*result.pixels[i]+183*result.pixels[i+1]+19*result.pixels[i+2])>>8;
-      result.pixels[i]=result.pixels[i+1]=result.pixels[i+2]=mode==='bw'?(gray>155?255:0):gray;
+      result.pixels[i]=result.pixels[i+1]=result.pixels[i+2]=gray;
     }
   }
+  if(mode==='bw')localBlackWhite(result.pixels,raw.width,raw.height);
   $('#scan-brightness-value').value=String(brightness);
   $('#scan-contrast-value').value=$('#scan-contrast').value+'%';
   mg=document.createElement('canvas');mg.width=raw.width;mg.height=raw.height;
@@ -2890,7 +2906,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1216-C '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1217-A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch {editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
