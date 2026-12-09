@@ -2869,8 +2869,8 @@ async function nextScan(){
     editing=true;
     const automatic=$('#scan-auto').checked;let found=automatic?detectDocument(src):null,mlq=null,mlInfo='ML-off ';
     if(automatic){
-      try{mlq=await u2Quad(src);if(mlq){mlq.score=1;mlInfo='U2 '+mlq.ms+'ms ';}else mlInfo='U2-none ';}catch(e){u2Dead=true;mlInfo='U2-fail:'+String((e&&e.message)||e).slice(0,100)+' ';}
-      if(!mlq){try{mlq=await mlQuad(src);mlInfo+=mlq?'ML'+Math.round(mlq.score*100)+' ':'ML-none ';}catch(e){mlDead=true;mlInfo+='ML-fail:'+String((e&&e.message)||e).slice(0,100)+' ';}}}
+      try{mlq=await u2Quad(src);if(mlq){mlq.score=1;mlInfo='U2 '+mlq.ms+'ms ';}else mlInfo='U2-none ';}catch(e){const em=String((e&&e.message)||e);if(/webgl|float render|shader|link /i.test(em))u2Dead=true;u2P=null;mlInfo='U2-fail:'+em.slice(0,140)+' ';}
+      if(!mlq){try{mlq=await mlQuad(src);mlInfo+=mlq?'ML'+Math.round(mlq.score*100)+' ':'ML-none ';}catch(e){mlP=null;mlInfo+='ML-fail:'+String((e&&e.message)||e).slice(0,100)+' ';}}}
     if(mlq){mlq.weak=false;found=mlq;}
     if(found)q=found;
     shadowToggle.checked=false;cropSnapshot=null;status.textContent='';
@@ -2879,7 +2879,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1215-B '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1215-C '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch {editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
