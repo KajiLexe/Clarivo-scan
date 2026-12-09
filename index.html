@@ -4,9 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Clarivo</title>
-<script async src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js">
-const APP_VERSION='1.0.1';try{document.getElementById('verTag').textContent=APP_VERSION;}catch(e){}
-</script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -126,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.1</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.3</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -139,6 +137,8 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
+const APP_VERSION='1.0.3';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
 let disposePhoto=()=>{};
@@ -2431,9 +2431,9 @@ function textureStrips(canvas){
     const at=(t,u)=>{const x=side<2?u:(side===2?t:W-1-t),y=side<2?(side===0?t:H-1-t):u;return y*W+x;};
     for(let sg=0;sg<SEG;sg++){const a=Math.max(1,Math.floor(len*sg/SEG)),b=Math.min(len-1,Math.floor(len*(sg+1)/SEG));if(b-a<6)continue;
       const ref=[];for(let t=r0;t<r1;t+=2)for(let u=a;u<b;u+=2)ref.push(T[at(t,u)]);const rT=med(ref);
-      let last=-1,gap=0;const lim=Math.max(.012,rT*3);
+      let last=-1,gap=0,sawLight=false;const lim=Math.max(.012,rT*3);
       for(let t=1;t<maxD;t++){const ln=[];let dk=0;for(let u=a;u<b;u++){ln.push(T[at(t,u)]);if(L[at(t,u)]<th*.5)dk++;}
-        const mt=med(ln);if(mt>lim&&mt<.12&&dk/(b-a)<.2){last=t;gap=0;}else if(++gap>Math.max(3,Math.round(maxD*.15)))break;}
+        const mt=med(ln),df=dk/(b-a);if(df>=.2&&sawLight)break;if(mt>lim&&mt<.12&&df<.2){last=t;gap=0;if(df<.05)sawLight=true;}else if(++gap>Math.max(3,Math.round(maxD*.15)))break;}
       if(last>=0){any=true;for(let t=0;t<=last+2&&t<maxD+3;t++)for(let u=a;u<b;u++)mask[at(t,u)]=1;}}}
   if(!any)return;
   for(let i=0;i<n;i++)if(mask[i]){d[i*4]=pr;d[i*4+1]=pg;d[i*4+2]=pb;}
@@ -2498,6 +2498,86 @@ function eraseViewToBase(vx,vy){
   const th=rot*Math.PI/2,cos=Math.round(Math.cos(th)),sin=Math.round(Math.sin(th)),px=(vx-.5)*raw.width,py=(vy-.5)*raw.height;
   return[(px*cos+py*sin+base.width/2)/base.width,(-px*sin+py*cos+base.height/2)/base.height];
 }
+
+function removeEdgeSpecks(canvas){
+  // Small dark crumbs hugging the page border (table, fingers, curl shadows) are painted with the local paper colour.
+  const W=canvas.width,H=canvas.height;if(W<120||H<120)return;
+  const ctx=canvas.getContext('2d'),img=ctx.getImageData(0,0,W,H),d=img.data,n=W*H;
+  const s=Math.max(1,Math.round(Math.max(W,H)/700)),gw=Math.ceil(W/s),gh=Math.ceil(H/s),g=gw*gh;
+  const L=new Float32Array(g);
+  for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){let t=0,c=0;for(let j=0;j<s;j++)for(let i=0;i<s;i++){const X=x*s+i,Y=y*s+j;if(X<W&&Y<H){const k=(Y*W+X)*4;t+=.3*d[k]+.59*d[k+1]+.11*d[k+2];c++;}}L[y*gw+x]=t/c;}
+  // paper estimate: wide max filter then blur (ink is thin, paper is the bright level around it)
+  const R=Math.max(4,Math.round(Math.min(gw,gh)/18));
+  const tmp=new Float32Array(g),mx=new Float32Array(g);
+  for(let y=0;y<gh;y++){for(let x=0;x<gw;x++){let m=0;for(let i=Math.max(0,x-R);i<=Math.min(gw-1,x+R);i++){const v=L[y*gw+i];if(v>m)m=v;}tmp[y*gw+x]=m;}}
+  for(let x=0;x<gw;x++){for(let y=0;y<gh;y++){let m=0;for(let j=Math.max(0,y-R);j<=Math.min(gh-1,y+R);j++){const v=tmp[j*gw+x];if(v>m)m=v;}mx[y*gw+x]=m;}}
+  const ink=new Uint8Array(g);for(let i=0;i<g;i++)ink[i]=L[i]<mx[i]*.74?1:0;
+  const bx=Math.max(3,Math.round(gw*.05)),by=Math.max(3,Math.round(gh*.03)),lim=Math.round(Math.max(gw,gh)*.06);
+  const lab=new Int32Array(g),kill=new Uint8Array(g);let any=false;const stack=[];
+  for(let st=0;st<g;st++){if(!ink[st]||lab[st])continue;
+    let x0=gw,x1=0,y0=gh,y1=0;const pix=[];stack.length=0;stack.push(st);lab[st]=1;
+    while(stack.length){const p=stack.pop();pix.push(p);const x=p%gw,y=(p/gw)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(let k=0;k<8;k++){const X=x+(k%3)-1,Y=y+((k/3)|0)-1;if(k===4||X<0||Y<0||X>=gw||Y>=gh)continue;const q=Y*gw+X;if(ink[q]&&!lab[q]){lab[q]=1;stack.push(q);}}}
+    const near=x1<bx||y1<by||x0>=gw-bx||y0>=gh-by;
+    if(near&&Math.max(x1-x0,y1-y0)<lim){any=true;for(const p of pix)kill[p]=1;}}
+  if(!any)return;
+  // dilate by 2 cells and paint
+  for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){let m=0;for(let j=-2;j<=2&&!m;j++)for(let i=-2;i<=2;i++){const X=x+i,Y=y+j;if(X>=0&&Y>=0&&X<gw&&Y<gh&&kill[Y*gw+X]){m=1;break;}}
+    if(!m)continue;const pr=Math.min(1.12,mx[y*gw+x]/Math.max(1,L[y*gw+x]));
+    for(let j=0;j<s;j++)for(let i=0;i<s;i++){const X=x*s+i,Y=y*s+j;if(X<W&&Y<H){const k=(Y*W+X)*4;const gain=Math.min(2.2,mx[y*gw+x]/Math.max(60,.3*d[k]+.59*d[k+1]+.11*d[k+2]));d[k]=Math.min(255,d[k]*gain);d[k+1]=Math.min(255,d[k+1]*gain);d[k+2]=Math.min(255,d[k+2]*gain);}}}
+  ctx.putImageData(img,0,0);
+}
+
+function removeFingers(canvas){
+  // Skin-coloured blobs that grow in from the border (thumbs holding the page) are replaced by smooth fill from their surroundings.
+  const W=canvas.width,H=canvas.height;if(W<120||H<120)return false;
+  const s=Math.max(2,Math.round(Math.max(W,H)/260)),gw=Math.ceil(W/s),gh=Math.ceil(H/s),g=gw*gh;
+  const small=document.createElement('canvas');small.width=gw;small.height=gh;const sc=small.getContext('2d');sc.imageSmoothingEnabled=true;sc.drawImage(canvas,0,0,gw,gh);
+  const sd=sc.getImageData(0,0,gw,gh).data;
+  const skin=new Uint8Array(g);
+  for(let i=0;i<g;i++){const r=sd[i*4],gg=sd[i*4+1],b=sd[i*4+2];const Y=.299*r+.587*gg+.114*b,Cb=128-.169*r-.331*gg+.5*b,Cr=128+.5*r-.419*gg-.081*b;
+    if(Y>70&&r>gg&&gg>b&&gg>.52*r&&b>.36*r&&r-b>24&&Cr>134&&Cr<180&&Cb>78&&Cb<126)skin[i]=1;}
+  const lab=new Int32Array(g),fill=new Uint8Array(g);let any=false;const stack=[];
+  for(let st=0;st<g;st++){if(!skin[st]||lab[st])continue;
+    let x0=gw,x1=0,y0=gh,y1=0;const pix=[];stack.length=0;stack.push(st);lab[st]=1;
+    while(stack.length){const p=stack.pop();pix.push(p);const x=p%gw,y=(p/gw)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(let k=0;k<4;k++){const X=x+(k===0)-(k===1),Y=y+(k===2)-(k===3);if(X<0||Y<0||X>=gw||Y>=gh)continue;const q=Y*gw+X;if(skin[q]&&!lab[q]){lab[q]=1;stack.push(q);}}}
+    const touches=x0<=1||y0<=1||x1>=gw-2||y1>=gh-2,area=pix.length/g,bw=(x1-x0+1)/gw,bh=(y1-y0+1)/gh;
+    let tex=0,tc=0;for(const p of pix){const x=p%gw,y=(p/gw)|0;if(x+1<gw&&y+1<gh){const a=p*4,b=(p+1)*4,c=(p+gw)*4;const ya=.299*sd[a]+.587*sd[a+1]+.114*sd[a+2],yb=.299*sd[b]+.587*sd[b+1]+.114*sd[b+2],yc=.299*sd[c]+.587*sd[c+1]+.114*sd[c+2];tex+=Math.abs(ya-yb)+Math.abs(ya-yc);tc++;}}tex=tc?tex/tc:99;
+    if(touches&&tex<18&&area>.0012&&area<.2&&bw<.5&&bh<.5&&pix.length/((x1-x0+1)*(y1-y0+1))>.3){any=true;for(const p of pix)fill[p]=1;}}
+  if(!any)return false;
+  // grow the mask so fingertip edges and shadows go too
+  let m=fill;
+  for(let it=0;it<6;it++){const nm=new Uint8Array(m);let ch=0;for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const i=y*gw+x;if(m[i])continue;let nb=false;for(let k=0;k<4&&!nb;k++){const X=x+(k===0)-(k===1),Y=y+(k===2)-(k===3);if(X>=0&&Y>=0&&X<gw&&Y<gh&&m[Y*gw+X])nb=true;}
+    if(!nb)continue;const r=sd[i*4],gg=sd[i*4+1],b=sd[i*4+2],Cr=128+.5*r-.419*gg-.081*b;if(r>gg&&r>b+14&&Cr>131&&gg>.4*r){nm[i]=1;ch++;}}m=nm;if(!ch)break;}
+  for(let it=0;it<4;it++){const nm=new Uint8Array(g);for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){if(m[y*gw+x]){for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const X=x+i,Y=y+j;if(X>=0&&Y>=0&&X<gw&&Y<gh)nm[Y*gw+X]=1;}}}m=nm;}
+  // pull-push fill on the small grid
+  const lv=[];let cw=gw,ch=gh,sum=new Float32Array(g*3),wt=new Float32Array(g);
+  for(let i=0;i<g;i++)if(!m[i]){sum[i*3]=sd[i*4];sum[i*3+1]=sd[i*4+1];sum[i*3+2]=sd[i*4+2];wt[i]=1;}
+  lv.push({w:cw,h:ch,sum,wt});
+  while(cw>1&&ch>1){const nw=Math.ceil(cw/2),nh=Math.ceil(ch/2),ns=new Float32Array(nw*nh*3),nwt=new Float32Array(nw*nh),p=lv[lv.length-1];
+    for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){const a=y*cw+x,b=((y>>1)*nw+(x>>1));nwt[b]+=p.wt[a];ns[b*3]+=p.sum[a*3];ns[b*3+1]+=p.sum[a*3+1];ns[b*3+2]+=p.sum[a*3+2];}
+    cw=nw;ch=nh;lv.push({w:nw,h:nh,sum:ns,wt:nwt});}
+  const val=[];for(let k=lv.length-1;k>=0;k--){const L0=lv[k],v=new Float32Array(L0.w*L0.h*3);
+    for(let i=0;i<L0.w*L0.h;i++){if(L0.wt[i]>0){v[i*3]=L0.sum[i*3]/L0.wt[i];v[i*3+1]=L0.sum[i*3+1]/L0.wt[i];v[i*3+2]=L0.sum[i*3+2]/L0.wt[i];}
+      else if(k<lv.length-1){const P=val[0],pw=lv[k+1].w,pi=((((i/L0.w)|0)>>1)*pw+((i%L0.w)>>1));v[i*3]=P[pi*3];v[i*3+1]=P[pi*3+1];v[i*3+2]=P[pi*3+2];}
+      else{v[i*3]=v[i*3+1]=v[i*3+2]=235;}}
+    val.unshift(v);}
+  const f=val[0];
+  // smooth the filled cells so the pull-push blocks disappear
+  for(let it=0;it<6;it++){const nf=new Float32Array(f.length);for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const i=y*gw+x;if(!m[i]){nf[i*3]=f[i*3];nf[i*3+1]=f[i*3+1];nf[i*3+2]=f[i*3+2];continue;}
+    let r=0,gg=0,b=0,c=0;for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){const X=x+k,Y=y+j;if(X>=0&&Y>=0&&X<gw&&Y<gh){const q=Y*gw+X;r+=f[q*3];gg+=f[q*3+1];b+=f[q*3+2];c++;}}nf[i*3]=r/c;nf[i*3+1]=gg/c;nf[i*3+2]=b/c;}f.set(nf);}
+  const patch=document.createElement('canvas');patch.width=gw;patch.height=gh;const pc=patch.getContext('2d'),pi=pc.createImageData(gw,gh);
+  for(let i=0;i<g;i++){pi.data[i*4]=f[i*3];pi.data[i*4+1]=f[i*3+1];pi.data[i*4+2]=f[i*3+2];pi.data[i*4+3]=m[i]?255:0;}
+  pc.putImageData(pi,0,0);
+  // alpha-soft edge: upscale patch and mask with smoothing, then composite where the mask is on
+  const big=document.createElement('canvas');big.width=W;big.height=H;const bc=big.getContext('2d');bc.imageSmoothingEnabled=true;bc.drawImage(patch,0,0,W,H);
+  const mk=document.createElement('canvas');mk.width=gw;mk.height=gh;const mc=mk.getContext('2d'),mi=mc.createImageData(gw,gh);for(let i=0;i<g;i++){mi.data[i*4]=mi.data[i*4+1]=mi.data[i*4+2]=0;mi.data[i*4+3]=m[i]?255:0;}mc.putImageData(mi,0,0);
+  const mbig=document.createElement('canvas');mbig.width=W;mbig.height=H;const mb=mbig.getContext('2d');mb.filter='blur('+Math.round(s*.6)+'px)';mb.imageSmoothingEnabled=true;mb.drawImage(mk,0,0,W,H);
+  const ctx=canvas.getContext('2d'),orig=ctx.getImageData(0,0,W,H),fb=bc.getImageData(0,0,W,H),ma=mb.getImageData(0,0,W,H);
+  for(let i=0;i<W*H;i++){const a=ma.data[i*4+3]/255;if(a<=0)continue;const k=i*4;orig.data[k]=orig.data[k]*(1-a)+fb.data[k]*a;orig.data[k+1]=orig.data[k+1]*(1-a)+fb.data[k+1]*a;orig.data[k+2]=orig.data[k+2]*(1-a)+fb.data[k+2]*a;}
+  ctx.putImageData(orig,0,0);return true;
+}
 function warp(cachedBase){
   const corners=[q[0],q[1],q[3],q[2]];
   if(corners.some(([ax,ay],i)=>{
@@ -2518,15 +2598,16 @@ function warp(cachedBase){
   const ctx=base.getContext('2d'),output=ctx.createImageData(W,H);
   output.data.set(pixels);ctx.putImageData(output,0,0);
   straightenEdges(base);
-  deskewLocal(base);deskewLocal(base);deskewLocal(base,.04,.012,.001,.003,1.012);
-  alignLines(base);
-  if(!colourRich(base)){cleanEdgeBackground(base);whitenEdges(base);textureStrips(base);}
+  if(!window.__noDeskew){deskewLocal(base);deskewLocal(base);deskewLocal(base,.04,.012,.001,.003,1.012);}
+  if(!window.__noAlign)alignLines(base);
+  if(!colourRich(base)){if(!window.__noCEB)cleanEdgeBackground(base);if(!window.__noWE)whitenEdges(base);if(!window.__noTS)textureStrips(base);if(!window.__noSpeck)removeEdgeSpecks(base);}
   else{ // colourful flyers rarely carry text on the very edge, so trim a hair off every side to drop table crumbs
     const tw=Math.round(base.width*.015),th=Math.round(base.height*.015),nw=base.width-2*tw,nh=base.height-2*th;
     if(nw>40&&nh>40){const c2=document.createElement('canvas');c2.width=nw;c2.height=nh;c2.getContext('2d').drawImage(base,tw,th,nw,nh,0,0,nw,nh);base.width=nw;base.height=nh;base.getContext('2d').drawImage(c2,0,0);c2.width=c2.height=1;}
+    if(!window.__noFinger){try{window.__fr=removeFingers(base);}catch(e){window.__fe=String(e.stack||e);}}
     { // wood-brown crumbs in the outer margin become paper white
       const W2=base.width,H2=base.height,bx=Math.max(4,Math.round(Math.min(W2,H2)*.022)),cx=base.getContext('2d'),im=cx.getImageData(0,0,W2,H2),dd=im.data;
-      const wood=i=>{const r=dd[i*4],g=dd[i*4+1],b=dd[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx<40||mx>190)return false;const sat=(mx-mn)/mx;if(sat<.28||sat>.85)return false;if(!(r>=g&&g>b))return false;const hue=60*(g-b)/(mx-mn);return hue>8&&hue<48;};
+      const wood=i=>{const r=dd[i*4],g=dd[i*4+1],b=dd[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx<40||mx>190)return false;if(g<mx*.5)return false;const sat=(mx-mn)/mx;if(sat<.28||sat>.85)return false;if(!(r>=g&&g>b))return false;const hue=60*(g-b)/(mx-mn);return hue>8&&hue<48;};
       const hit=new Uint8Array(W2*H2);
       const inner=(x,y)=>{const d=[x,y,W2-1-x,H2-1-y];let s0=0;for(let i=1;i<4;i++)if(d[i]<d[s0])s0=i;const o=bx+8;
         const X=s0===0?x+o:s0===2?x-o:x,Y=s0===1?y+o:s0===3?y-o:y;return Math.max(0,Math.min(W2-1,X))+Math.max(0,Math.min(H2-1,Y))*W2;};
@@ -2936,9 +3017,9 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1218A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1219A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
-  } catch {editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
+  } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
   if(!editing && pending.length) nextScan();
 }
