@@ -464,6 +464,30 @@ function colourFrac(pixels,n){
   for(let i=0;i<n;i++){const j=i*4,r=pixels[j]*gr,g=pixels[j+1]*gg,b=pixels[j+2]*gb,l=.3*r+.59*g+.11*b;if(Math.max(r,g,b)-Math.min(r,g,b)>35&&l>35&&l<242)k++;}
   return k/n;
 }
+function colourFlat(pixels,output,width,height,strong){
+  const n=width*height,st=Math.max(1,Math.round(Math.sqrt(n/40000))),vals=[];
+  for(let y=0;y<height;y+=st)for(let x=0;x<width;x+=st){const j=(y*width+x)*4,r=pixels[j],g=pixels[j+1],b=pixels[j+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx>40&&(mx-mn)/mx<.2)vals.push(.3*r+.59*g+.11*b);}
+  if(vals.length<Math.max(60,n/st/st*.04))return false;
+  vals.sort((a,b)=>a-b);const ref=Math.max(70,vals[Math.floor(vals.length*.9)]);
+  const cs=Math.max(2,Math.round(Math.max(width,height)/110)),gw=Math.ceil(width/cs),gh=Math.ceil(height/cs);
+  let S=new Float32Array(gw*gh),Wt=new Float32Array(gw*gh);
+  for(let y=0;y<height;y+=2)for(let x=0;x<width;x+=2){const j=(y*width+x)*4,r=pixels[j],g=pixels[j+1],b=pixels[j+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=.3*r+.59*g+.11*b;
+    if(mx>35&&(mx-mn)/mx<.24&&l>ref*.3&&l<ref*1.1){const c=((y/cs)|0)*gw+((x/cs)|0);S[c]+=l;Wt[c]+=1;}}
+  const R=Math.max(2,Math.round(Math.min(gw,gh)/9));
+  const blur=a=>{const t=new Float32Array(a.length),o=new Float32Array(a.length);
+    for(let y=0;y<gh;y++){let acc=0;const pre=new Float32Array(gw+1);for(let x=0;x<gw;x++)pre[x+1]=pre[x]+a[y*gw+x];for(let x=0;x<gw;x++){const x0=Math.max(0,x-R),x1=Math.min(gw,x+R+1);t[y*gw+x]=pre[x1]-pre[x0];}}
+    for(let x=0;x<gw;x++){const pre=new Float32Array(gh+1);for(let y=0;y<gh;y++)pre[y+1]=pre[y]+t[y*gw+x];for(let y=0;y<gh;y++){const y0=Math.max(0,y-R),y1=Math.min(gh,y+R+1);o[y*gw+x]=pre[y1]-pre[y0];}}
+    return o;};
+  S=blur(S);Wt=blur(Wt);
+  const cell=(R*2+1)*(R*2+1)*cs*cs/4,illum=new Float32Array(gw*gh);
+  for(let i=0;i<illum.length;i++)illum[i]=Wt[i]>cell*.02?S[i]/Wt[i]:ref;
+  const kmax=strong?2.6:1.9,kmin=.92,white=Math.min(1.5,Math.max(1,243/ref));
+  const at=(fx,fy)=>{const x=Math.max(0,Math.min(gw-1.001,fx/cs-.5)),y=Math.max(0,Math.min(gh-1.001,fy/cs-.5)),x0=x|0,y0=y|0,tx=x-x0,ty=y-y0,i=y0*gw+x0;
+    return illum[i]*(1-tx)*(1-ty)+illum[i+1]*tx*(1-ty)+illum[i+gw]*(1-tx)*ty+illum[i+gw+1]*tx*ty;};
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){const j=(y*width+x)*4,k=Math.max(kmin,Math.min(kmax,ref/Math.max(30,at(x,y))))*white;
+    output[j]=Math.min(255,pixels[j]*k);output[j+1]=Math.min(255,pixels[j+1]*k);output[j+2]=Math.min(255,pixels[j+2]*k);}
+  return true;
+}
 function cleanDocumentPixels(pixels, width, height, mode='auto') {
   const output=new Uint8ClampedArray(pixels);
   if(mode==='original') return {pixels:output,kind:'Original'};
@@ -474,6 +498,7 @@ function cleanDocumentPixels(pixels, width, height, mode='auto') {
     luma[i]=(54*r+183*g+19*b)>>8;
     if(Math.max(r,g,b)-Math.min(r,g,b)>35 && luma[i]>35 && luma[i]<242) colorPixels++;
   }
+  if(mode==='shadow'&&colourFrac(pixels,luma.length)>.12&&colourFlat(pixels,output,width,height,true))return {pixels:output,kind:'Shadow reduction'};
   if(mode==='shadow'){
     // Closing fills small dark print without extending bright paper across hard shadow edges.
     const radius=Math.max(3,Math.round(Math.min(width,height)/42));
@@ -496,14 +521,8 @@ function cleanDocumentPixels(pixels, width, height, mode='auto') {
   }
   const {levels,sw,sh,f}=paperLevels(pixels,width,height);
   if(mode==='auto'&&colourFrac(pixels,luma.length)>.12){
-    // Colourful page (flyer, menu, photo): flatten uneven light and whiten the paper, but keep every colour and never crush shadows or ink.
-    const Lg=levels[1];let st=Math.max(1,Math.round(Math.sqrt(width*height/40000))),vals=[];
-    for(let y=0;y<height;y+=st)for(let x=0;x<width;x+=st)vals.push(levelAt(Lg,sw,sh,f,x,y));
-    vals.sort((a,b)=>a-b);const ref=Math.max(60,vals[Math.floor(vals.length*.9)]);
-    for(let y=0;y<height;y++)for(let x=0;x<width;x++){const j=(y*width+x)*4;
-      const bg=Math.max(levelAt(Lg,sw,sh,f,x,y),ref*.55,40),k=Math.min(1.9,Math.max(.8,ref/bg))*1.04;
-      for(let c=0;c<3;c++)output[j+c]=Math.min(255,pixels[j+c]*k);}
-    return {pixels:output,kind:'Colour cleanup'};
+    // Colourful page (flyer, menu, photo): the light is measured on the white paper only, so banners and photos never count as shadow; colours are kept.
+    if(colourFlat(pixels,output,width,height,false))return {pixels:output,kind:'Colour cleanup'};
   }
   const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
   const ratio=(x,y,j,c)=>{const L=levels[c],bg=Math.max(levelAt(L,sw,sh,f,x,y),L.white*.4,40);return pixels[j+c]/bg;};
@@ -1881,7 +1900,7 @@ function syncPageNavigation(){
  const add=document.createElement('button');add.setAttribute('aria-label','Add page');add.innerHTML=scanIcon('plus');add.onclick=()=>$('#sg').click();strip.append(add);
 }
 function filterThumbnails(){
- const thumb=fit(fit(raw,720),360),ctx=thumb.getContext('2d'),input=ctx.getImageData(0,0,thumb.width,thumb.height);
+ const thumb=fit(fit(raw,600),240),ctx=thumb.getContext('2d'),input=ctx.getImageData(0,0,thumb.width,thumb.height);
  document.querySelectorAll('[data-scan-filter]').forEach(button=>{const mode=button.dataset.scanFilter,c=button.querySelector('canvas');c.width=thumb.width;c.height=thumb.height;const result=cleanDocumentPixels(input.data,thumb.width,thumb.height,mode==='light'?'original':mode);if(mode==='light')for(let i=0;i<result.pixels.length;i+=4)for(let k=0;k<3;k++)result.pixels[i+k]=255-(255-result.pixels[i+k])*.78;if(mode==='bw'){for(let i=0;i<result.pixels.length;i+=4){const g=(54*result.pixels[i]+183*result.pixels[i+1]+19*result.pixels[i+2])>>8;result.pixels[i]=result.pixels[i+1]=result.pixels[i+2]=g;}localBlackWhite(result.pixels,thumb.width,thumb.height);}c.getContext('2d').putImageData(new ImageData(result.pixels,thumb.width,thumb.height),0,0);});
 }
 function openScanDialog(id){if(currentStage===2)$('#'+id).showModal();}
@@ -1896,11 +1915,15 @@ async function openPage(index){
  if(editing&&!await saveCurrentPage())return;processing=true;
  try{
  const page=pages[index],image=await getImg(page.source);if(!ec.isConnected){image.close?.();return;}
- setSrc(fit(image,2600));image.close?.();sourceBlob=page.source;shadowToggle.checked=Boolean(page.shadow);q=page.corners.map(point=>[...point]);qe=curveClone(page.curve);signature=null;erases=(page.erases||[]).map(g=>({r:g.r,pts:g.pts.map(p=>[...p])}));
+ setSrc(fit(image,2600));image.close?.();sourceBlob=page.source;shadowToggle.checked=Boolean(page.shadow);q=page.corners.map(point=>[...point]);qe=curveClone(page.curve);signature=page.signature?{...page.signature}:null;erases=(page.erases||[]).map(g=>({r:g.r,pts:g.pts.map(p=>[...p])}));
  $('#scan-filter').value=page.filter;$('#scan-brightness').value=page.brightness;$('#scan-contrast').value=page.contrast;
- activePage=index;editing=true;rot=page.rotation;if(!warp())throw Error('Could not open page');signature=page.signature?{...page.signature}:null;if(page.aiFixed){const corrected=await getImg(page.aiFixed);aiFixed=fit(corrected,1800);corrected.close?.();aiApplied=Boolean(page.aiApplied);}render();pageDirty=false;filterThumbnails();st(2);
+ activePage=index;editing=true;rot=page.rotation;if(!warp(page.baseCache))throw Error('Could not open page');
+ if(page.aiFixed){const corrected=await getImg(page.aiFixed);aiFixed=fit(corrected,1800);corrected.close?.();aiApplied=Boolean(page.aiApplied);render();}
+ pageDirty=false;st(2);scheduleThumbs();
  }catch(error){toast(error.message||'Could not open page');}finally{processing=false;syncPageNavigation();}
 }
+let thumbTimer=0;
+function scheduleThumbs(){clearTimeout(thumbTimer);thumbTimer=setTimeout(()=>{try{filterThumbnails();}catch{}},80);}
 function showPreview(original=false){
   comparing=original;
   const source=original?(aiApplied?rotatedPage(base):raw):mg;
@@ -2472,7 +2495,7 @@ function eraseViewToBase(vx,vy){
   const th=rot*Math.PI/2,cos=Math.round(Math.cos(th)),sin=Math.round(Math.sin(th)),px=(vx-.5)*raw.width,py=(vy-.5)*raw.height;
   return[(px*cos+py*sin+base.width/2)/base.width,(-px*sin+py*cos+base.height/2)/base.height];
 }
-function warp(){
+function warp(cachedBase){
   const corners=[q[0],q[1],q[3],q[2]];
   if(corners.some(([ax,ay],i)=>{
     const [bx,by]=corners[(i+1)%4],[cx,cy]=corners[(i+2)%4];
@@ -2482,6 +2505,7 @@ function warp(){
   const width=(dist(q[0],q[1])+dist(q[2],q[3]))/2;
   const height=(dist(q[0],q[2])+dist(q[1],q[3]))/2;
   if(width<10 || height<10) return false;
+  if(cachedBase){clearPageFix();base=cachedBase;render();return true;}
   const scale=Math.min(1,2400/Math.max(width,height));
   const W=Math.max(2,Math.round(width*scale)),H=Math.max(2,Math.round(height*scale));
   const input=src.getContext('2d').getImageData(0,0,src.width,src.height);
@@ -2495,13 +2519,15 @@ function warp(){
   alignLines(base);
   if(!colourRich(base)){cleanEdgeBackground(base);whitenEdges(base);textureStrips(base);}
   else{ // colourful flyers rarely carry text on the very edge, so trim a hair off every side to drop table crumbs
-    const tw=Math.round(base.width*.009),th=Math.round(base.height*.009),nw=base.width-2*tw,nh=base.height-2*th;
+    const tw=Math.round(base.width*.015),th=Math.round(base.height*.015),nw=base.width-2*tw,nh=base.height-2*th;
     if(nw>40&&nh>40){const c2=document.createElement('canvas');c2.width=nw;c2.height=nh;c2.getContext('2d').drawImage(base,tw,th,nw,nh,0,0,nw,nh);base.width=nw;base.height=nh;base.getContext('2d').drawImage(c2,0,0);c2.width=c2.height=1;}
     { // wood-brown crumbs in the outer margin become paper white
       const W2=base.width,H2=base.height,bx=Math.max(4,Math.round(Math.min(W2,H2)*.022)),cx=base.getContext('2d'),im=cx.getImageData(0,0,W2,H2),dd=im.data;
       const wood=i=>{const r=dd[i*4],g=dd[i*4+1],b=dd[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx<40||mx>190)return false;const sat=(mx-mn)/mx;if(sat<.28||sat>.85)return false;if(!(r>=g&&g>b))return false;const hue=60*(g-b)/(mx-mn);return hue>8&&hue<48;};
       const hit=new Uint8Array(W2*H2);
-      for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){if(Math.min(x,y,W2-1-x,H2-1-y)>=bx)continue;if(wood(y*W2+x))hit[y*W2+x]=1;}
+      const inner=(x,y)=>{const d=[x,y,W2-1-x,H2-1-y];let s0=0;for(let i=1;i<4;i++)if(d[i]<d[s0])s0=i;const o=bx+8;
+        const X=s0===0?x+o:s0===2?x-o:x,Y=s0===1?y+o:s0===3?y-o:y;return Math.max(0,Math.min(W2-1,X))+Math.max(0,Math.min(H2-1,Y))*W2;};
+      for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){if(Math.min(x,y,W2-1-x,H2-1-y)>=bx)continue;if(wood(y*W2+x)&&!wood(inner(x,y)))hit[y*W2+x]=1;}
       for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){let m=hit[y*W2+x];if(!m&&Math.min(x,y,W2-1-x,H2-1-y)<bx+2){for(let a=-2;a<=2&&!m;a++)for(let c=-2;c<=2;c++){const X=x+c,Y=y+a;if(X>=0&&Y>=0&&X<W2&&Y<H2&&hit[Y*W2+X]){m=1;break;}}}
         if(m){const i=(y*W2+x)*4;dd[i]=248;dd[i+1]=247;dd[i+2]=245;}}
       cx.putImageData(im,0,0);}}
@@ -2822,7 +2848,7 @@ function u2Fit(m,S){
   let bi=0;for(let i=1;i<4;i++)if(P[i][0]+P[i][1]<P[bi][0]+P[bi][1])bi=i;
   P=P.slice(bi).concat(P.slice(0,bi));
   try{const R=u2Robust(lab,k,S,P);if(R)P=R;}catch(e){}
-  {const cx2=P.reduce((t,p)=>t+p[0],0)/4,cy2=P.reduce((t,p)=>t+p[1],0)/4,k2=1.008;P=P.map(p=>[cx2+(p[0]-cx2)*k2,cy2+(p[1]-cy2)*k2]);} // tiny outward pad so edge text is never clipped
+  {const cx2=P.reduce((t,p)=>t+p[0],0)/4,cy2=P.reduce((t,p)=>t+p[1],0)/4,k2=1.018;P=P.map(p=>[cx2+(p[0]-cx2)*k2,cy2+(p[1]-cy2)*k2]);} // tiny outward pad so edge text is never clipped
   return P.map(p=>[p[0]/S,p[1]/S]); // TL,TR,BR,BL as fractions
 }
 async function u2Quad(source){
@@ -2907,7 +2933,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1.0-1217A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [build 1.0-1218A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch {editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
@@ -3051,7 +3077,7 @@ async function saveCurrentPage(){
  try{
  const page=await scanPage(mg,.94);if(!ec.isConnected)return false;if(!sourceBlob)sourceBlob=await toBlob(src,'image/png');if(!sourceBlob)throw Error('Could not save original page');
  const aiBlob=aiApplied&&aiFixed?await toBlob(aiFixed,'image/png'):null;
- const thumbnail=fit(mg,160);const entry={...page,aiFixed:aiBlob,aiApplied,preview:thumbnail.toDataURL('image/jpeg',.82),source:sourceBlob,corners:q.map(p=>[...p]),curve:curveClone(qe),rotation:rot,shadow:shadowToggle.checked,filter:$('#scan-filter').value,brightness:$('#scan-brightness').value,contrast:$('#scan-contrast').value,signature:signature?{...signature}:null,erases:erases.map(g=>({r:g.r,pts:g.pts.map(p=>[...p])}))};
+ const thumbnail=fit(mg,160);const entry={...page,baseCache:base,aiFixed:aiBlob,aiApplied,preview:thumbnail.toDataURL('image/jpeg',.82),source:sourceBlob,corners:q.map(p=>[...p]),curve:curveClone(qe),rotation:rot,shadow:shadowToggle.checked,filter:$('#scan-filter').value,brightness:$('#scan-brightness').value,contrast:$('#scan-contrast').value,signature:signature?{...signature}:null,erases:erases.map(g=>({r:g.r,pts:g.pts.map(p=>[...p])}))};
  if(activePage<0){activePage=pages.length;pages.push(entry);}else pages[activePage]=entry;pageDirty=false;updateQueue();return true;
  }catch{toast('Could not save this page');return false;}finally{processing=false;syncPageNavigation();}
 }
