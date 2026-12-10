@@ -124,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.8</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.9</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -137,7 +137,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
-const APP_VERSION='1.0.8';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+const APP_VERSION='1.0.9';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
 
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
@@ -2975,12 +2975,19 @@ function u2Robust(lab,k,S,P){
   if(!(sg.every(v=>v>0)||sg.every(v=>v<0)))return null;
   return out;
 }
-function u2Fit(m,S){
+function u2Fit(m,S,px){
   let mn=1e9,mx=-1e9;for(let i=0;i<m.length;i++){if(m[i]<mn)mn=m[i];if(m[i]>mx)mx=m[i];}
   let b=new Uint8Array(S*S);for(let i=0;i<b.length;i++)b[i]=(m[i]-mn)/(mx-mn+1e-9)>.6?1:0;
   const morph=(a,grow)=>{const o=new Uint8Array(S*S);for(let y=0;y<S;y++)for(let x=0;x<S;x++){const i=y*S+x;let v=a[i];
     if(grow){if(!v&&((x>0&&a[i-1])||(x<S-1&&a[i+1])||(y>0&&a[i-S])||(y<S-1&&a[i+S])))v=1;}
     else if(v&&((x>0&&!a[i-1])||(x<S-1&&!a[i+1])||(y>0&&!a[i-S])||(y<S-1&&!a[i+S])))v=0;o[i]=v;}return o;};
+  if(px){ // hands, arms and wood look like skin; they are never paper, so take them out of the paper mask first
+    const sk=new Uint8Array(S*S);
+    for(let i=0;i<S*S;i++){const r=px[i*4],g=px[i*4+1],bl=px[i*4+2],Y=.299*r+.587*g+.114*bl,cr=128+.5*r-.4187*g-.0813*bl,cb=128-.1687*r-.3313*g+.5*bl;
+      if(Y>60&&r>g&&g>bl&&g>.5*r&&bl>.34*r&&r-bl>22&&cr>128&&cr<186&&cb>74&&cb<145)sk[i]=1;}
+    const sk2=morph(morph(sk,1),1);let before=0,after=0;const b2=new Uint8Array(b);
+    for(let i=0;i<b.length;i++)if(b[i]){before++;if(sk2[i])b2[i]=0;else after++;}
+    if(before>0&&after>=before*.3&&after>S*S*.03)b=b2;}
   b=morph(morph(morph(morph(b,0),0),1),1);
   const lab=new Int32Array(S*S),sizes=[0];let n=0;const stack=[];
   for(let i=0;i<b.length;i++){if(!b[i]||lab[i])continue;n++;let c=0;stack.push(i);lab[i]=n;
@@ -3022,7 +3029,7 @@ async function u2Quad(source){
   for(let k=0;k<3;k++)for(let i=0;i<S*S;i++)f[k*S*S+i]=(d[i*4+k]/mxv-mean[k])/sd[k];
   await new Promise(r=>setTimeout(r,30));
   const t0=performance.now(),out=GpuNet.run(net.g,net.w,f),ms=Math.round(performance.now()-t0);
-  const P=u2Fit(out.map,S);if(!P)return null;
+  const P=u2Fit(out.map,S,d);if(!P)return null;
   const pts=P.map(p=>[Math.min(W-1,Math.max(0,p[0]*W)),Math.min(H-1,Math.max(0,p[1]*H))]);
   const cr2=(a,b,c2)=>(b[0]-a[0])*(c2[1]-b[1])-(b[1]-a[1])*(c2[0]-b[0]);
   const sg=[cr2(pts[0],pts[1],pts[2]),cr2(pts[1],pts[2],pts[3]),cr2(pts[2],pts[3],pts[0]),cr2(pts[3],pts[0],pts[1])];
@@ -3094,7 +3101,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1223A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1224A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
