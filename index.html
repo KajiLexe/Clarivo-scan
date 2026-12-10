@@ -124,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.6</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.7</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -137,7 +137,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
-const APP_VERSION='1.0.6';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+const APP_VERSION='1.0.7';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
 
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
@@ -225,6 +225,7 @@ function mountScanEditor(){
  const filter=$('#scan-filter');filter.hidden=true;filter.innerHTML='<option value="original">Original</option><option value="auto">Clean</option><option value="bw">Black and white</option><option value="gray">Grayscale</option><option value="light">Lighten</option>';document.querySelector('label[for="scan-filter"]').hidden=true;
  for(const [id,icon,label] of [['r2l','rotate','Rotate'],['eb','crop','Crop']]){const button=$('#'+id);button.className='scan-tool';button.innerHTML=scanIcon(icon)+'<span>'+label+'</span>';$('#scan-toolbar').insertBefore(button,$('#scan-extract'));}
  const fixTile=document.createElement('button');fixTile.id='scan-page-fix';fixTile.className='scan-filter-tile';fixTile.setAttribute('aria-pressed','false');fixTile.innerHTML=scanIcon('crop')+'<span>AI Page Fix</span><span class="tag">PRO</span>';$('#scan-filters').append(fixTile);const fingerTile=document.createElement('button');fingerTile.id='scan-fingers';fingerTile.className='scan-filter-tile';fingerTile.innerHTML=scanIcon('trash')+'<span>Remove fingers</span><span class="tag">AI</span>';$('#scan-filters').append(fingerTile);
+ const fd0=dialog('scan-finger-dialog','Remove fingers');fd0.insertAdjacentHTML('beforeend','<p class="mut">An on-device AI model repaints the area under your fingers. The first use downloads about 37 MB.</p><p id="scan-finger-progress" role="status"></p>');
  const fix=dialog('scan-page-fix-dialog','AI Page Fix');fix.insertAdjacentHTML('beforeend',`<p class="mut">Straighten curved paper and reduce visible background around its edges. Check the complete page before applying.</p><p class="mut">Processing stays on your device. The first use downloads a 32 MB AI model.</p><p class="mut" id="scan-page-fix-progress" role="status"></p><div id="scan-page-fix-preview" hidden><div class="page-fix-labels"><span>Original crop</span><span>AI Page Fix</span></div><div class="page-fix-compare" id="scan-page-fix-compare"><canvas id="scan-page-fix-canvas" aria-label="Original and AI corrected document"></canvas><span class="page-fix-watermark">Preview</span><span class="page-fix-handle" id="scan-page-fix-handle" aria-hidden="true">↔</span></div><label for="scan-page-fix-split">Comparison divider</label><input id="scan-page-fix-split" type="range" min="0" max="100" value="50"><p class="mut">Free preview. Applying the result requires Pro. The current Pro demo does not charge you.</p><button class="btn" id="scan-page-fix-apply">Apply with Pro</button><button class="btn alt" id="scan-page-fix-remove">Keep original crop</button></div>`);
  $('#r2r').hidden=true;const remove=$('#scan-skip');remove.className='scan-iconbtn scan-delete';remove.setAttribute('aria-label','Delete current page');remove.innerHTML=scanIcon('trash');stage.append(remove);
  const preview=$('#sc');for(const node of [...s2.children])if(node!==preview)exporting.append(node);
@@ -1814,14 +1815,16 @@ $('#scan-page-fix').onclick=async()=>{
  }catch(error){if(error.name!=='AbortError'&&ec.isConnected)fixMessage.textContent=error.message;}
  finally{processing=false;syncPageNavigation();}
 };
+const fingerDialog=$('#scan-finger-dialog'),fingerMsg=$('#scan-finger-progress');
 $('#scan-fingers').onclick=async()=>{
- if(processing||currentStage!==2)return;
- processing=true;syncPageNavigation();
+ fingerDialog.showModal();
+ if(processing||currentStage!==2){fingerMsg.textContent='Please wait until the page has finished processing, then try again.';return;}
+ processing=true;syncPageNavigation();fingerMsg.textContent='Looking for fingers…';
  try{
-  const ok=await lamaRemoveFingers(base,msg=>{status.textContent=msg;});
-  if(ok){render();filterThumbnails();status.textContent='Fingers removed. Check the edges before saving.';toast('Fingers removed');}
-  else{status.textContent='No fingers found on this page.';toast('No fingers found');}
- }catch(error){status.textContent=(error&&error.message)||'Could not remove fingers on this device.';toast(status.textContent);}
+  const ok=await lamaRemoveFingers(base,msg=>{fingerMsg.textContent=msg;});
+  if(ok){render();filterThumbnails();fingerDialog.close();toast('Fingers removed');}
+  else{fingerMsg.textContent='No fingers found on this page. ('+(window.__fdiag||'')+')';}
+ }catch(error){fingerMsg.textContent='Could not remove fingers: '+((error&&(error.message||error.name))||String(error));}
  finally{processing=false;syncPageNavigation();}
 };
 fixDialog.addEventListener('close',()=>{stopPageFix();fixPreviewBefore=fixPreviewAfter=null;});
@@ -2546,16 +2549,16 @@ function findFingers(canvas){
   const sd=sc.getImageData(0,0,gw,gh).data;
   const skin=new Uint8Array(g);
   for(let i=0;i<g;i++){const r=sd[i*4],gg=sd[i*4+1],b=sd[i*4+2];const Y=.299*r+.587*gg+.114*b,Cb=128-.169*r-.331*gg+.5*b,Cr=128+.5*r-.419*gg-.081*b;
-    if(Y>70&&r>gg&&gg>b&&gg>.52*r&&b>.36*r&&r-b>24&&Cr>134&&Cr<180&&Cb>78&&Cb<126)skin[i]=1;}
+    if(Y>70&&r>gg&&gg>b&&gg>.52*r&&b>.36*r&&r-b>24&&Cr>130&&Cr<182&&Cb>78&&Cb<142)skin[i]=1;}
   const lab=new Int32Array(g),fill=new Uint8Array(g);let any=false;const stack=[];
   for(let st=0;st<g;st++){if(!skin[st]||lab[st])continue;
     let x0=gw,x1=0,y0=gh,y1=0;const pix=[];stack.length=0;stack.push(st);lab[st]=1;
     while(stack.length){const p=stack.pop();pix.push(p);const x=p%gw,y=(p/gw)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
       for(let k=0;k<4;k++){const X=x+(k===0)-(k===1),Y=y+(k===2)-(k===3);if(X<0||Y<0||X>=gw||Y>=gh)continue;const q=Y*gw+X;if(skin[q]&&!lab[q]){lab[q]=1;stack.push(q);}}}
-    const touches=x0<=1||y0<=1||x1>=gw-2||y1>=gh-2,area=pix.length/g,bw=(x1-x0+1)/gw,bh=(y1-y0+1)/gh;
+    const touches=x0<=2||y0<=2||x1>=gw-3||y1>=gh-3,area=pix.length/g,bw=(x1-x0+1)/gw,bh=(y1-y0+1)/gh;
     let tex=0,tc=0;for(const p of pix){const x=p%gw,y=(p/gw)|0;if(x+1<gw&&y+1<gh){const a=p*4,b=(p+1)*4,c=(p+gw)*4;const ya=.299*sd[a]+.587*sd[a+1]+.114*sd[a+2],yb=.299*sd[b]+.587*sd[b+1]+.114*sd[b+2],yc=.299*sd[c]+.587*sd[c+1]+.114*sd[c+2];tex+=Math.abs(ya-yb)+Math.abs(ya-yc);tc++;}}tex=tc?tex/tc:99;
-    if(touches&&tex<18&&area>.0012&&area<.2&&bw<.5&&bh<.5&&pix.length/((x1-x0+1)*(y1-y0+1))>.3){any=true;for(const p of pix)fill[p]=1;}}
-  if(!any)return null;
+    if(touches&&tex<45&&area>.0012&&area<.2&&bw<.5&&bh<.5&&pix.length/((x1-x0+1)*(y1-y0+1))>.3){any=true;for(const p of pix)fill[p]=1;}}
+  if(!any){window.__fdiag='skin cells '+skin.reduce((a,b)=>a+b,0)+' of '+g;return null;}
   // grow the mask so fingertip edges and shadows go too
   let m=fill;
   for(let it=0;it<6;it++){const nm=new Uint8Array(m);let ch=0;for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const i=y*gw+x;if(m[i])continue;let nb=false;for(let k=0;k<4&&!nb;k++){const X=x+(k===0)-(k===1),Y=y+(k===2)-(k===3);if(X>=0&&Y>=0&&X<gw&&Y<gh&&m[Y*gw+X])nb=true;}
@@ -2669,12 +2672,13 @@ function warp(cachedBase){
     { // wood-brown crumbs in the outer margin become paper white
       const W2=base.width,H2=base.height,bx=Math.max(4,Math.round(Math.min(W2,H2)*.022)),cx=base.getContext('2d'),im=cx.getImageData(0,0,W2,H2),dd=im.data;
       const wood=i=>{const r=dd[i*4],g=dd[i*4+1],b=dd[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx<40||mx>190)return false;if(g<mx*.5)return false;const sat=(mx-mn)/mx;if(sat<.28||sat>.85)return false;if(!(r>=g&&g>b))return false;const hue=60*(g-b)/(mx-mn);return hue>8&&hue<48;};
-      const hit=new Uint8Array(W2*H2);
+      const hit=new Uint8Array(W2*H2);let ff=null;try{ff=findFingers(base);}catch(e){}
+      const onFinger=(x,y)=>ff&&ff.m[((y/ff.s)|0)*ff.gw+((x/ff.s)|0)];
       const inner=(x,y)=>{const d=[x,y,W2-1-x,H2-1-y];let s0=0;for(let i=1;i<4;i++)if(d[i]<d[s0])s0=i;const o=bx+8;
         const X=s0===0?x+o:s0===2?x-o:x,Y=s0===1?y+o:s0===3?y-o:y;return Math.max(0,Math.min(W2-1,X))+Math.max(0,Math.min(H2-1,Y))*W2;};
-      for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){if(Math.min(x,y,W2-1-x,H2-1-y)>=bx)continue;if(wood(y*W2+x)&&!wood(inner(x,y)))hit[y*W2+x]=1;}
+      for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){if(Math.min(x,y,W2-1-x,H2-1-y)>=bx)continue;if(wood(y*W2+x)&&!wood(inner(x,y))&&!onFinger(x,y))hit[y*W2+x]=1;}
       for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){let m=hit[y*W2+x];if(!m&&Math.min(x,y,W2-1-x,H2-1-y)<bx+2){for(let a=-2;a<=2&&!m;a++)for(let c=-2;c<=2;c++){const X=x+c,Y=y+a;if(X>=0&&Y>=0&&X<W2&&Y<H2&&hit[Y*W2+X]){m=1;break;}}}
-        if(m){const i=(y*W2+x)*4;dd[i]=248;dd[i+1]=247;dd[i+2]=245;}}
+        if(m&&!onFinger(x,y)){const i=(y*W2+x)*4;dd[i]=248;dd[i+1]=247;dd[i+2]=245;}}
       cx.putImageData(im,0,0);}}
   applyErases(base,erases);
   render();
@@ -3078,7 +3082,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1221A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1222A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
