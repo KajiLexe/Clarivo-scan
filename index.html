@@ -124,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.11</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.13</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -137,7 +137,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
-const APP_VERSION='1.0.11';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+const APP_VERSION='1.0.13';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
 
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
@@ -1390,7 +1390,10 @@ function growEdges(canvas,q,sw,sh,source,cont){cont=cont||{};
   const bw=Math.max(2,Math.round(w*.02)),bh=Math.max(2,Math.round(h*.02));
   const rowsHit=(x0,x1)=>{let n=0;for(let y=0;y<h;y++){let hit=0;for(let x=x0;x<x1;x++)if(L[y*w+x]<limit){hit=1;break;}n+=hit;}return n/h;};
   const colsHit=(y0,y1)=>{let n=0;for(let x=0;x<w;x++){let hit=0;for(let y=y0;y<y1;y++)if(L[y*w+x]<limit){hit=1;break;}n+=hit;}return n/w;};
-  const need=.025,g=.03,l=(!cont.tb&&rowsHit(0,bw)>need)?g:0,r=(!cont.tb&&rowsHit(w-bw,w)>need)?g:0,t=(!cont.lr&&(colsHit(0,bh)>need||cont.t))?g:0,b=(!cont.lr&&(colsHit(h-bh,h)>need||cont.b))?g:0;
+  let need=.025,g=.03,l=(!cont.tb&&rowsHit(0,bw)>need)?g:0,r=(!cont.tb&&rowsHit(w-bw,w)>need)?g:0,t=(!cont.lr&&(colsHit(0,bh)>need||cont.t))?g:0,b=(!cont.lr&&(colsHit(h-bh,h)>need||cont.b))?g:0;
+  if(cont.lr){ // left/right: only real print cut by the edge counts (thin strokes, dark on both sides), never a shadow or a wall
+    const inkRows=(xa,xb)=>{let n=0;for(let y=0;y<h;y++){let hit=0;for(let x=xa;x<xb;x++){const v=L[y*w+x],p1=L[y*w+x-2],p2=L[y*w+x+2];if(v<paper*.7&&v<.72*Math.max(p1,p2)){hit=1;break;}}n+=hit;}return n/h;};
+    l=inkRows(3,bw+3)>need?g:0;r=inkRows(w-bw-4,w-4)>need?g:0;}
   if(!(l||r||t||b))return null;
   const k=documentProjection(q);if(!k)return null;const [a,bb,c,d,e,f,gg,hh]=k;
   const at=(u,v)=>{const den=gg*u+hh*v+1;return[(a*u+bb*v+c)/den,(d*u+e*v+f)/den];};
@@ -1410,8 +1413,16 @@ function growEdges(canvas,q,sw,sh,source,cont){cont=cont||{};
           if(lum>=paper*.55){const tt=R_+G+Bc||1,cd=refC?Math.abs(R_/tt-refC[0])+Math.abs(G/tt-refC[1])+Math.abs(Bc/tt-refC[2]):9;if(!(mx>30&&(mx-mn)/mx>.2)||cd<.1)ok++;}}
         if(ok>=C-1)okRows++;}
       return okRows/R>=(frac||.07);};
-    const ext=(on,test)=>{if(!on)return 0;let tot=0,t=0;while(t<.16){if(test(t)){t+=g;tot=t;}else if(test(t+g)){t+=2*g;tot=t;}else break;}return tot;};
-    L2=ext(L2,t=>clean(-t-g,-t,.1,.9));R2=ext(R2,t=>clean(1+t,1+t+g,.1,.9));T2=ext(T2,t=>clean(.1,.9,-t-g,-t)||clean(0,1,-t-g,-t,[.02,.05,.95,.98]));B2=ext(B2,t=>clean(.1,.9,1+t,1+t+g)||clean(0,1,1+t,1+t+g,[.02,.05,.95,.98]));
+    // Left/right growth is only real when printed strokes continue in the strip beyond the edge (text cut by the outline), not for a plain wall or shadow.
+    const strokes=(u0,u1,v0,v1)=>{let rows=0;const R=20,C=10;
+      for(let j=0;j<R;j++){let hit=0;
+        for(let i=0;i<C&&!hit;i++){const p=at(u0+(u1-u0)*(i+.5)/C,v0+(v1-v0)*(j+.5)/R),x=Math.round(p[0]*ss),y=Math.round(p[1]*ss);
+          if(x<3||y<0||x>=sx-3||y>=sy)continue;const o=y*sx+x,lum=k=>{const q2=(y*sx+k)*4;return .3*sd[q2]+.59*sd[q2+1]+.11*sd[q2+2];},v=lum(x);
+          if(v<paper*.7&&v<.72*Math.max(lum(x-2),lum(x+2)))hit=1;}
+        rows+=hit;}
+      return rows/R>=.06;};
+    const ext=(on,test)=>{if(!on)return 0;let tot=0,t=0;while(t<(cont.lr?.03:.16)){if(test(t)){t+=g;tot=t;}else if(test(t+g)){t+=2*g;tot=t;}else break;}return tot;};
+    L2=ext(L2,t=>clean(-t-g,-t,.1,.9)&&(!cont.lr||strokes(-t-g,-t,.1,.9)));R2=ext(R2,t=>clean(1+t,1+t+g,.1,.9)&&(!cont.lr||strokes(1+t,1+t+g,.1,.9)));T2=ext(T2,t=>clean(.1,.9,-t-g,-t)||clean(0,1,-t-g,-t,[.02,.05,.95,.98]));B2=ext(B2,t=>clean(.1,.9,1+t,1+t+g)||clean(0,1,1+t,1+t+g,[.02,.05,.95,.98]));
     if(!(L2||R2||T2||B2))return null;
   }
   const pts=[at(-L2,-T2),at(1+R2,-T2),at(-L2,1+B2),at(1+R2,1+B2)].map(p=>[Math.min(sw-1,Math.max(0,p[0])),Math.min(sh-1,Math.max(0,p[1]))]);
@@ -3004,6 +3015,24 @@ function u2Fit(m,S,px){
     sizes.push(c);}
   if(!n)return null;let k=1;for(let i=2;i<=n;i++)if(sizes[i]>sizes[k])k=i;
   if(sizes[k]<S*S*.04)return null;
+  { // page fills the frame: the hull of a mask that touches the borders says nothing about corners
+    let eT=0,eB=0,eL=0,eR=0;for(let i=0;i<S;i++){if(lab[i]===k)eT++;if(lab[(S-1)*S+i]===k)eB++;if(lab[i*S]===k)eL++;if(lab[i*S+S-1]===k)eR++;}
+    const sd=[eT,eB,eL,eR].filter(v=>v>S*.5).length;
+    window.__u2dbg={area:sizes[k]/(S*S),eT,eB,eL,eR,sd};
+    let ringFull=false;
+    if(px&&sizes[k]>S*S*.08){ // the net may only light up part of a page that fills the frame: test the image border itself
+      const cs=[[],[],[]];for(let i=0;i<S*S;i+=3)if(lab[i]===k){for(let c=0;c<3;c++)cs[c].push(px[i*4+c]);}
+      const med=a=>{a.sort((x,y)=>x-y);return a[a.length>>1];};
+      const pc=cs.map(med),pl=.299*pc[0]+.587*pc[1]+.114*pc[2],rw=Math.max(3,Math.round(S*.05));
+      const side=[0,0,0,0],ink=[0,0,0,0],tot=[0,0,0,0];
+      for(let y=0;y<S;y++)for(let x=0;x<S;x++){const sdI=y<rw?0:y>=S-rw?1:x<rw?2:x>=S-rw?3:-1;if(sdI<0)continue;const i=(y*S+x)*4,r=px[i],g=px[i+1],b2=px[i+2],L=.299*r+.587*g+.114*b2;
+        tot[sdI]++;const d=Math.hypot(r-pc[0],g-pc[1],b2-pc[2]);
+        if(d<45)side[sdI]++;else if(L<.62*pl&&Math.max(r,g,b2)-Math.min(r,g,b2)<70){side[sdI]++;ink[sdI]++;}}
+      const frac=side.map((v,i)=>v/tot[i]);
+      ringFull=frac.every(f=>f>.88)&&ink.reduce((a,b)=>a+b,0)/tot.reduce((a,b)=>a+b,0)>.012;
+      window.__u2dbg.ring=frac.map(v=>+v.toFixed(2)).concat(ink.map((v,i)=>+(v/tot[i]).toFixed(3)));}
+    if(ringFull&&!window.__noFull)return [[.004,.004],[.996,.004],[.996,.996],[.004,.996]];
+    if(sd>=3&&sizes[k]>S*S*.45&&!window.__noFull)return [[.004,.004],[.996,.004],[.996,.996],[.004,.996]];}
   // hull of the biggest piece (holes do not matter for a hull)
   const top=new Int32Array(S).fill(-1),bot=new Int32Array(S).fill(-1),pts=[];
   for(let y=0;y<S;y++){let l=-1,r=-1;for(let x=0;x<S;x++)if(lab[y*S+x]===k){if(l<0)l=x;r=x;}if(l>=0){pts.push([l,y],[r+1,y],[l,y+1],[r+1,y+1]);}}
@@ -3027,7 +3056,7 @@ function u2Fit(m,S,px){
   return P.map(p=>[p[0]/S,p[1]/S]); // TL,TR,BR,BL as fractions
 }
 async function u2Quad(source){
-  if(u2Dead)throw new Error('u2 skipped');
+  if(u2Dead||window.__noU2)throw new Error('u2 skipped');
   const net=await u2Load(),W=source.width,H=source.height,S=320;
   const c=document.createElement('canvas');c.width=c.height=S;const x=c.getContext('2d');x.drawImage(source,0,0,W,H,0,0,S,S);
   const d=x.getImageData(0,0,S,S).data;c.width=c.height=1;
@@ -3041,6 +3070,8 @@ async function u2Quad(source){
   const cr2=(a,b,c2)=>(b[0]-a[0])*(c2[1]-b[1])-(b[1]-a[1])*(c2[0]-b[0]);
   const sg=[cr2(pts[0],pts[1],pts[2]),cr2(pts[1],pts[2],pts[3]),cr2(pts[2],pts[3],pts[0]),cr2(pts[3],pts[0],pts[1])];
   if(!(sg.every(v=>v>0)||sg.every(v=>v<0))||Math.abs(sg[0]+sg[2])/2/(W*H)<.05)return null;
+  {const dd=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),rt=(a,b)=>Math.min(a,b)/Math.max(a,b,1);
+   if(!window.__noSane&&(rt(dd(pts[0],pts[1]),dd(pts[3],pts[2]))<.55||rt(dd(pts[0],pts[3]),dd(pts[1],pts[2]))<.55)){window.__u2dbg=Object.assign(window.__u2dbg||{},{insane:1});return null;}} // a page seen in perspective never has one side under half the length of its opposite
   const res=[pts[0],pts[1],pts[3],pts[2]];res.ms=ms;return res;
 }
 // Learned corner detector (DocCornerNet LEAN, MIT-licensed scanic project), run by the small JavaScript runner above: no WebAssembly needed.
@@ -3105,10 +3136,10 @@ async function nextScan(){
     shadowToggle.checked=false;cropSnapshot=null;status.textContent='';
     if(found)$('#scan-filter').value='auto';
     if(found&&warp()){
-      refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}else{for(let gi=0;gi<3;gi++)step((b,qq)=>growEdges(b,qq,src.width,src.height,src,{lr:true}));}
+      refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1226A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1228A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
