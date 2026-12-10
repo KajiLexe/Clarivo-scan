@@ -124,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.10</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.11</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -137,7 +137,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
-const APP_VERSION='1.0.10';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+const APP_VERSION='1.0.11';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
 
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
@@ -1390,7 +1390,7 @@ function growEdges(canvas,q,sw,sh,source,cont){cont=cont||{};
   const bw=Math.max(2,Math.round(w*.02)),bh=Math.max(2,Math.round(h*.02));
   const rowsHit=(x0,x1)=>{let n=0;for(let y=0;y<h;y++){let hit=0;for(let x=x0;x<x1;x++)if(L[y*w+x]<limit){hit=1;break;}n+=hit;}return n/h;};
   const colsHit=(y0,y1)=>{let n=0;for(let x=0;x<w;x++){let hit=0;for(let y=y0;y<y1;y++)if(L[y*w+x]<limit){hit=1;break;}n+=hit;}return n/w;};
-  const need=.025,g=.03,l=(!cont.tb&&rowsHit(0,bw)>need)?g:0,r=(!cont.tb&&rowsHit(w-bw,w)>need)?g:0,t=(colsHit(0,bh)>need||cont.t)?g:0,b=(colsHit(h-bh,h)>need||cont.b)?g:0;
+  const need=.025,g=.03,l=(!cont.tb&&rowsHit(0,bw)>need)?g:0,r=(!cont.tb&&rowsHit(w-bw,w)>need)?g:0,t=(!cont.lr&&(colsHit(0,bh)>need||cont.t))?g:0,b=(!cont.lr&&(colsHit(h-bh,h)>need||cont.b))?g:0;
   if(!(l||r||t||b))return null;
   const k=documentProjection(q);if(!k)return null;const [a,bb,c,d,e,f,gg,hh]=k;
   const at=(u,v)=>{const den=gg*u+hh*v+1;return[(a*u+bb*v+c)/den,(d*u+e*v+f)/den];};
@@ -1400,11 +1400,14 @@ function growEdges(canvas,q,sw,sh,source,cont){cont=cont||{};
     const sm=document.createElement('canvas');sm.width=sx;sm.height=sy;sm.getContext('2d').drawImage(source,0,0,sx,sy);
     const sd=sm.getContext('2d').getImageData(0,0,sx,sy).data;sm.width=sm.height=1;
     // A curled page leaves a bulge of paper outside the straight outline on only part of a side, so count rows that look like paper.
+    // Colour of the paper itself, taken inside the outline, so a bluish or yellowish cast does not count as 'not paper'.
+    let refC=null;{const pr=[],lu=[];for(let j=0;j<8;j++)for(let i=0;i<8;i++){const p=at(.1+.8*(i+.5)/8,.1+.8*(j+.5)/8),x=Math.round(p[0]*ss),y=Math.round(p[1]*ss);if(x<0||y<0||x>=sx||y>=sy)continue;const o=(y*sx+x)*4;pr.push([sd[o],sd[o+1],sd[o+2],.3*sd[o]+.59*sd[o+1]+.11*sd[o+2]]);}
+      pr.sort((A,B)=>B[3]-A[3]);const top=pr.slice(0,Math.max(3,pr.length>>1));if(top.length>=3){let r=0,g2=0,b=0;for(const c of top){r+=c[0];g2+=c[1];b+=c[2];}const t=r+g2+b||1;refC=[r/t,g2/t,b/t];}}
     const clean=(u0,u1,v0,v1,us,frac)=>{let okRows=0;const R=20,C=us?us.length:4;
       for(let j=0;j<R;j++){let ok=0;
         for(let i=0;i<C;i++){const p=at(us?us[i]:u0+(u1-u0)*(i+.5)/C,v0+(v1-v0)*(j+.5)/R),x=Math.round(p[0]*ss),y=Math.round(p[1]*ss);
           if(x<0||y<0||x>=sx||y>=sy)continue;const o=(y*sx+x)*4,R_=sd[o],G=sd[o+1],Bc=sd[o+2],lum=.3*R_+.59*G+.11*Bc,mx=Math.max(R_,G,Bc),mn=Math.min(R_,G,Bc);
-          if(lum>=paper*.55&&!(mx>30&&(mx-mn)/mx>.2))ok++;}
+          if(lum>=paper*.55){const tt=R_+G+Bc||1,cd=refC?Math.abs(R_/tt-refC[0])+Math.abs(G/tt-refC[1])+Math.abs(Bc/tt-refC[2]):9;if(!(mx>30&&(mx-mn)/mx>.2)||cd<.1)ok++;}}
         if(ok>=C-1)okRows++;}
       return okRows/R>=(frac||.07);};
     const ext=(on,test)=>{if(!on)return 0;let tot=0,t=0;while(t<.16){if(test(t)){t+=g;tot=t;}else if(test(t+g)){t+=2*g;tot=t;}else break;}return tot;};
@@ -3102,10 +3105,10 @@ async function nextScan(){
     shadowToggle.checked=false;cropSnapshot=null;status.textContent='';
     if(found)$('#scan-filter').value='auto';
     if(found&&warp()){
-      refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
+      refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}else{for(let gi=0;gi<3;gi++)step((b,qq)=>growEdges(b,qq,src.width,src.height,src,{lr:true}));}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1225A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1226A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
