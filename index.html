@@ -124,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.7</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.8</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -137,7 +137,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
-const APP_VERSION='1.0.7';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+const APP_VERSION='1.0.8';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
 
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
@@ -2627,11 +2627,23 @@ async function lamaRemoveFingers(canvas,progress){
   const mc2=document.createElement('canvas');mc2.width=mc2.height=N;const m2=mc2.getContext('2d');m2.imageSmoothingEnabled=false;m2.drawImage(mk,ox,oy,dw,dh);
   const id=ix.getImageData(0,0,N,N).data,md=m2.getImageData(0,0,N,N).data,img=new Float32Array(3*N*N),mask=new Float32Array(N*N);
   for(let i=0;i<N*N;i++){img[i]=id[i*4]/255;img[N*N+i]=id[i*4+1]/255;img[2*N*N+i]=id[i*4+2]/255;mask[i]=md[i*4+3]>10?1:0;}
-  // grow the mask (also covers the thumb's soft shadow)
-  const R=4,t1=new Float32Array(N*N),g2=new Float32Array(N*N);
-  for(let y=0;y<N;y++){let last=-1e9;for(let x=0;x<N;x++){if(mask[y*N+x])last=x;}
-    for(let x=0;x<N;x++){let hit=0;for(let i=Math.max(0,x-R);i<=Math.min(N-1,x+R);i++)if(mask[y*N+i]){hit=1;break;}t1[y*N+x]=hit;}}
-  for(let x=0;x<N;x++)for(let y=0;y<N;y++){let hit=0;for(let j=Math.max(0,y-R);j<=Math.min(N-1,y+R);j++)if(t1[j*N+x]){hit=1;break;}g2[y*N+x]=hit;}
+  // grow the mask, then pull in the soft shadow the fingers cast (darker than the surroundings, but not dark like ink)
+  const dil=(src,R)=>{const t1=new Float32Array(N*N),o=new Float32Array(N*N);
+    for(let y=0;y<N;y++){let c=0;for(let x=-R;x<N;x++){if(x+R<N&&src[y*N+x+R])c++;if(x-R-1>=0&&src[y*N+x-R-1])c--;if(x>=0)t1[y*N+x]=c>0?1:0;}}
+    for(let x=0;x<N;x++){let c=0;for(let y=-R;y<N;y++){if(y+R<N&&t1[(y+R)*N+x])c++;if(y-R-1>=0&&t1[(y-R-1)*N+x])c--;if(y>=0)o[y*N+x]=c>0?1:0;}}return o;};
+  const lum=new Float32Array(N*N);for(let i=0;i<N*N;i++)lum[i]=.299*img[i]+.587*img[N*N+i]+.114*img[2*N*N+i];
+  const near=dil(mask,6),far=dil(mask,26),ring=[];
+  for(let i=0;i<N*N;i+=3)if(far[i]&&!near[i])ring.push(lum[i]);
+  let g2=dil(mask,4);
+  if(ring.length>50){ring.sort((p,q)=>p-q);const ref=ring[Math.floor(ring.length*.5)];
+    // pull in the finger's shadow: connected pixels that are darker than the background, away from bright text edges
+    const limit=dil(mask,30),bright=new Uint8Array(N*N);
+    for(let i=0;i<N*N;i++)if(lum[i]>ref*1.12)bright[i]=1;
+    const nearBright=dil(bright,7);
+    const cand=new Uint8Array(N*N);
+    for(let i=0;i<N*N;i++){if(g2[i]||!limit[i]||nearBright[i])continue;const r=lum[i]/Math.max(.01,ref);if(r>.3&&r<.93)cand[i]=1;}
+    let cur=g2;for(let it=0;it<14;it++){const nx=dil(cur,3);let ch=0;const nw=new Float32Array(cur);for(let i=0;i<N*N;i++)if(!cur[i]&&nx[i]&&cand[i]){nw[i]=1;ch++;}cur=nw;if(!ch)break;}
+    g2=dil(cur,3);}
   const out=(await session.run({image:new ort.Tensor('float32',img,[1,3,N,N]),mask:new ort.Tensor('float32',g2,[1,1,N,N])})).output.data;
   const oc=document.createElement('canvas');oc.width=oc.height=N;const ox2=oc.getContext('2d'),oi=ox2.createImageData(N,N);
   for(let i=0;i<N*N;i++){oi.data[i*4]=Math.max(0,Math.min(255,out[i]));oi.data[i*4+1]=Math.max(0,Math.min(255,out[N*N+i]));oi.data[i*4+2]=Math.max(0,Math.min(255,out[2*N*N+i]));oi.data[i*4+3]=255;}ox2.putImageData(oi,0,0);
@@ -3082,7 +3094,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1222A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1223A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
