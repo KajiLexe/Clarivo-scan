@@ -124,7 +124,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </style>
 </head>
 <body>
-<header><h1>Clarivo <small class="ver" id="verTag">1.0.13</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
+<header><h1>Clarivo <small class="ver" id="verTag">1.0.14</small></h1><button class="pro" id="proBtn" hidden>Go Pro</button></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
 <div id="ad" hidden></div>
@@ -137,7 +137,7 @@ body.scan-editing{overflow:hidden;padding-bottom:0}
 </div></div>
 <div id="toast"></div>
 <script>
-const APP_VERSION='1.0.13';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
+const APP_VERSION='1.0.14';{const v=document.getElementById('verTag');if(v)v.textContent=APP_VERSION;}
 
 const $=s=>document.querySelector(s);
 let dl=null,pro=false;
@@ -2614,6 +2614,72 @@ function removeFingers(canvas){
   ctx.putImageData(orig,0,0);return true;
 }
 
+
+// Hand finder: MediaPipe hand landmarks find where the hands are, MobileSAM draws their exact outline. Both are free Apache-2.0 models that run on the phone.
+let samPromise=null;
+async function ensureSam(progress){
+  if(samPromise)return samPromise;
+  samPromise=(async()=>{
+    const ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/';
+    await loadScriptOnce(ORT+'ort.wasm.min.js');
+    ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmPaths=ORT;
+    const get=async(url,label,size)=>{const r=await fetch(url);if(!r.ok)throw new Error('Could not download '+label+'.');
+      const total=Number(r.headers.get('content-length'))||size,reader=r.body.getReader(),chunks=[];let got=0;
+      for(;;){const {done,value}=await reader.read();if(done)break;chunks.push(value);got+=value.length;progress('Downloading '+label+'… '+Math.min(99,Math.round(got/total*100))+'%');}
+      const buf=new Uint8Array(got);let o=0;for(const c of chunks){buf.set(c,o);o+=c.length;}return buf;};
+    progress('Starting hand finder…');
+    const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
+    const mp=await import(MP+'/vision_bundle.mjs');
+    const fs=await mp.FilesetResolver.forVisionTasks(MP+'/wasm');
+    const hl=await mp.HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'CPU'},runningMode:'IMAGE',numHands:4,minHandDetectionConfidence:.3,minHandPresenceConfidence:.3});
+    const HF='https://huggingface.co/Heliosoph/sam-onnx/resolve/main/';
+    const encB=await get(HF+'mobile_sam_image_encoder.onnx','hand outline model (1 of 2)',28157093);
+    const decB=await get(HF+'sam_mask_decoder_single.onnx','hand outline model (2 of 2)',16501323);
+    progress('Starting hand outline model…');
+    const opt={executionProviders:['wasm']};
+    const enc=await ort.InferenceSession.create(encB,opt),dec=await ort.InferenceSession.create(decB,opt);
+    return {hl,enc,dec};
+  })();
+  samPromise.catch(()=>{samPromise=null;});
+  return samPromise;
+}
+async function aiHandMask(photo,progress){
+  const {hl,enc,dec}=await ensureSam(progress);
+  progress('Finding hands…');await new Promise(r=>setTimeout(r,30));
+  const W=photo.width,H=photo.height,sc=1024/Math.max(W,H),w2=Math.max(8,Math.round(W*sc)),h2=Math.max(8,Math.round(H*sc));
+  const t=document.createElement('canvas');t.width=w2;t.height=h2;const tx=t.getContext('2d');tx.imageSmoothingQuality='high';tx.drawImage(photo,0,0,w2,h2);
+  const res=hl.detect(t);
+  if(!res.landmarks.length)return {n:0};
+  progress('Outlining hands…');await new Promise(r=>setTimeout(r,30));
+  const d=tx.getImageData(0,0,w2,h2).data,f=new Float32Array(h2*w2*3);
+  for(let i=0;i<w2*h2;i++){f[i*3]=d[i*4];f[i*3+1]=d[i*4+1];f[i*3+2]=d[i*4+2];}
+  const emb=(await enc.run({[enc.inputNames[0]]:new ort.Tensor('float32',f,[h2,w2,3])}))[enc.outputNames[0]];
+  const mask=new Uint8Array(w2*h2);let used=0;
+  for(const h of res.landmarks){
+    const ids=[4,8,12,16,20,0,5,9,13,17,2,6,10,14,18],n=ids.length+1,pc=new Float32Array(n*2),pl=new Float32Array(n);
+    ids.forEach((k,i)=>{pc[i*2]=h[k].x*w2;pc[i*2+1]=h[k].y*h2;pl[i]=1;});pc[(n-1)*2]=0;pc[(n-1)*2+1]=0;pl[n-1]=-1;
+    const o=await dec.run({image_embeddings:emb,point_coords:new ort.Tensor('float32',pc,[1,n,2]),point_labels:new ort.Tensor('float32',pl,[1,n]),mask_input:new ort.Tensor('float32',new Float32Array(256*256),[1,1,256,256]),has_mask_input:new ort.Tensor('float32',new Float32Array([0]),[1]),orig_im_size:new ort.Tensor('float32',new Float32Array([h2,w2]),[2])});
+    const mk=o[dec.outputNames[0]].data;let cnt=0;for(let i=0;i<w2*h2;i++)if(mk[i]>0)cnt++;
+    if(cnt<w2*h2*.002||cnt>w2*h2*.45)continue; // a runaway outline is worse than none
+    for(let i=0;i<w2*h2;i++)if(mk[i]>0)mask[i]=1;used++;}
+  if(!used)return {n:0};
+  const c=document.createElement('canvas');c.width=w2;c.height=h2;const cx=c.getContext('2d'),im=cx.createImageData(w2,h2);
+  for(let i=0;i<w2*h2;i++){const v=mask[i]?255:0;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255;}cx.putImageData(im,0,0);
+  return {n:used,canvas:c};
+}
+function aiMaskToPage(m,page){
+  // carry the outline from the photo into the straightened page, the same way the page itself was cut out
+  const ri=page&&page.rectInfo;if(!ri||!m||!m.canvas)return null;
+  const mc=document.createElement('canvas');mc.width=ri.sw;mc.height=ri.sh;const x=mc.getContext('2d');x.imageSmoothingEnabled=true;x.drawImage(m.canvas,0,0,ri.sw,ri.sh);
+  const md=x.getImageData(0,0,ri.sw,ri.sh);
+  const px=rectifyDocument(md.data,ri.sw,ri.sh,ri.q,ri.W,ri.H,ri.qe);
+  const out=document.createElement('canvas');out.width=page.width;out.height=page.height;
+  const t=document.createElement('canvas');t.width=ri.W;t.height=ri.H;const tx=t.getContext('2d'),ti=tx.createImageData(ri.W,ri.H);
+  let cnt=0;for(let i=0;i<ri.W*ri.H;i++){const on=px[i*4]>127;ti.data[i*4]=ti.data[i*4+1]=ti.data[i*4+2]=255;ti.data[i*4+3]=on?255:0;if(on)cnt++;}
+  tx.putImageData(ti,0,0);out.getContext('2d').drawImage(t,-ri.tw,-ri.th);
+  return {canvas:out,count:cnt};
+}
+
 let lamaPromise=null;
 function loadScriptOnce(src){return new Promise((res,rej)=>{if(window.ort)return res();const t=document.createElement('script');t.src=src;t.onload=()=>res();t.onerror=()=>rej(new Error('Could not load the AI engine.'));document.head.append(t);});}
 async function ensureLama(progress){
@@ -2635,14 +2701,19 @@ async function ensureLama(progress){
   return lamaPromise;
 }
 async function lamaRemoveFingers(canvas,progress){
-  const f=findFingers(canvas);if(!f)return false;const {m,gw,gh,W,H}=f;
+  let f=null,aiUsed=false;
+  try{const am=canvas.rectInfo&&await aiHandMask(canvas.rectInfo.src,progress);
+    if(am&&am.n>0){const pm=aiMaskToPage(am,canvas);if(pm&&pm.count>canvas.width*canvas.height*.0005){f={m:new Uint8Array(1),gw:1,gh:1,W:canvas.width,H:canvas.height,ai:pm.canvas};aiUsed=true;}else if(pm){window.__fdiag='hands are outside the page';return false;}}}
+  catch(e){window.__aiErr=String((e&&e.message)||e);}
+  if(!f)f=findFingers(canvas);
+  if(!f)return false;const {m,gw,gh,W,H}=f;
   const session=await ensureLama(progress);
   progress('Removing fingers…');await new Promise(r=>setTimeout(r,30));
   const N=512,sc=N/Math.max(W,H),dw=Math.round(W*sc),dh=Math.round(H*sc),ox=Math.floor((N-dw)/2),oy=Math.floor((N-dh)/2);
   const ic=document.createElement('canvas');ic.width=ic.height=N;const ix=ic.getContext('2d');ix.fillStyle='#fff';ix.fillRect(0,0,N,N);ix.imageSmoothingQuality='high';ix.drawImage(canvas,ox,oy,dw,dh);
   const mk=document.createElement('canvas');mk.width=gw;mk.height=gh;const mc=mk.getContext('2d'),mi=mc.createImageData(gw,gh);
   for(let i=0;i<gw*gh;i++){mi.data[i*4+3]=m[i]?255:0;mi.data[i*4]=mi.data[i*4+1]=mi.data[i*4+2]=255;}mc.putImageData(mi,0,0);
-  const mc2=document.createElement('canvas');mc2.width=mc2.height=N;const m2=mc2.getContext('2d');m2.imageSmoothingEnabled=false;m2.drawImage(mk,ox,oy,dw,dh);
+  const mc2=document.createElement('canvas');mc2.width=mc2.height=N;const m2=mc2.getContext('2d');m2.imageSmoothingEnabled=false;m2.drawImage(f.ai||mk,ox,oy,dw,dh);
   const id=ix.getImageData(0,0,N,N).data,md=m2.getImageData(0,0,N,N).data,img=new Float32Array(3*N*N),mask=new Float32Array(N*N);
   for(let i=0;i<N*N;i++){img[i]=id[i*4]/255;img[N*N+i]=id[i*4+1]/255;img[2*N*N+i]=id[i*4+2]/255;mask[i]=md[i*4+3]>10?1:0;}
   // grow the mask, then pull in the soft shadow the fingers cast (darker than the surroundings, but not dark like ink)
@@ -2652,7 +2723,7 @@ async function lamaRemoveFingers(canvas,progress){
   const lum=new Float32Array(N*N);for(let i=0;i<N*N;i++)lum[i]=.299*img[i]+.587*img[N*N+i]+.114*img[2*N*N+i];
   const near=dil(mask,6),far=dil(mask,26),ring=[];
   for(let i=0;i<N*N;i+=3)if(far[i]&&!near[i])ring.push(lum[i]);
-  let g2=dil(mask,4);
+  let g2=dil(mask,f.ai?7:4);
   if(ring.length>50){ring.sort((p,q)=>p-q);const ref=ring[Math.floor(ring.length*.5)];
     // pull in the finger's shadow: connected pixels that are darker than the background, away from bright text edges
     const limit=dil(mask,30),bright=new Uint8Array(N*N);
@@ -2688,7 +2759,7 @@ function warp(cachedBase){
   const input=src.getContext('2d').getImageData(0,0,src.width,src.height);
   const pixels=rectifyDocument(input.data,src.width,src.height,q,W,H,qe);
   clearPageFix();
-  base=document.createElement('canvas');base.width=W;base.height=H;
+  base=document.createElement('canvas');base.width=W;base.height=H;base.rectInfo={W,H,tw:0,th:0,q:q.map(p=>[...p]),qe,src,sw:src.width,sh:src.height};
   const ctx=base.getContext('2d'),output=ctx.createImageData(W,H);
   output.data.set(pixels);ctx.putImageData(output,0,0);
   straightenEdges(base);
@@ -2697,7 +2768,7 @@ function warp(cachedBase){
   if(!colourRich(base)){if(!window.__noCEB)cleanEdgeBackground(base);if(!window.__noWE)whitenEdges(base);if(!window.__noTS)textureStrips(base);if(!window.__noSpeck)removeEdgeSpecks(base);}
   else{ // colourful flyers rarely carry text on the very edge, so trim a hair off every side to drop table crumbs
     const tw=Math.round(base.width*.015),th=Math.round(base.height*.015),nw=base.width-2*tw,nh=base.height-2*th;
-    if(nw>40&&nh>40){const c2=document.createElement('canvas');c2.width=nw;c2.height=nh;c2.getContext('2d').drawImage(base,tw,th,nw,nh,0,0,nw,nh);base.width=nw;base.height=nh;base.getContext('2d').drawImage(c2,0,0);c2.width=c2.height=1;}
+    if(nw>40&&nh>40){const c2=document.createElement('canvas');c2.width=nw;c2.height=nh;c2.getContext('2d').drawImage(base,tw,th,nw,nh,0,0,nw,nh);base.width=nw;base.height=nh;base.getContext('2d').drawImage(c2,0,0);c2.width=c2.height=1;if(base.rectInfo){base.rectInfo.tw=tw;base.rectInfo.th=th;}}
     {const fc=document.createElement('canvas');fc.width=base.width;fc.height=base.height;fc.getContext('2d').drawImage(base,0,0);base.fingerSrc=fc;}
     { // wood-brown crumbs in the outer margin become paper white
       const W2=base.width,H2=base.height,bx=Math.max(4,Math.round(Math.min(W2,H2)*.022)),cx=base.getContext('2d'),im=cx.getImageData(0,0,W2,H2),dd=im.data;
@@ -3139,7 +3210,7 @@ async function nextScan(){
       refineInfo='';const step=fn=>{const next=fn(base,q);if(!next)return;const before=q;q=next;if(!warp()){q=before;warp();}};let ct={};const gstep=()=>step((b,qq)=>{const r=growEdges(b,qq,src.width,src.height,src,ct);ct={};if(r){ct={tb:true,t:Math.min(r[0][1],r[1][1])<Math.min(qq[0][1],qq[1][1])-2,b:Math.max(r[2][1],r[3][1])>Math.max(qq[2][1],qq[3][1])+2};}return r;});if(!mlq){step(trimEdges);gstep();gstep();gstep();gstep();gstep();}
       const r2=detectEdges(q,src),dg=Math.hypot(src.width,src.height);
       if(r2&&(!mlq||r2.q.every((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1])<dg*.025))){const before=q;q=r2.q;qe=null;if(!warp()){q=before;qe=null;warp();}}
-      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1228A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
+      filterThumbnails();st(2);status.textContent=(found.weak?'Paper found. The edges were hard to see, so check the corners with Edit crop.':'Paper found, cropped and cleaned. Tap Edit crop to adjust.')+' [v'+APP_VERSION+' build 1.0-1229A '+mlInfo+src.width+'x'+src.height+' q'+q.map(p=>Math.round(p[0])+','+Math.round(p[1])).join(' ')+' '+refineInfo+']';}
     else{if(automatic&&!found){const mx=src.width*.06,my=src.height*.06;q=[[mx,my],[src.width-1-mx,my],[mx,src.height-1-my],[src.width-1-mx,src.height-1-my]];}st(1);draw();if(automatic)status.textContent=found?'Adjust the corners to form a document outline.':'Paper edges not found. Drag the corners onto the paper.';}
   } catch(err){window.__scanErr=String(err&&err.stack||err);console.error(err);editing=false;status.textContent='Could not process this photo. Try JPG or PNG.';toast(status.textContent);}
   finally {processing=false;syncPageNavigation();}
